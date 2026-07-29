@@ -1,0 +1,261 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// promptcode — Prisma Schema (Source of Truth)
+// ─────────────────────────────────────────────────────────────────────────────
+// Design rules encoded here:
+//  • interactionTrace is never pruned — stored in full on every Submission
+//  • outcomeWeightPct + processWeightPct default to 70/30 (tunable per Problem)
+//  • LLM judge model version is stored on Score, never inferred from "latest"
+//  • GoldenDataset rows stored in Postgres; no external blob storage in Phase 0
+// ─────────────────────────────────────────────────────────────────────────────
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["fullTextSearch"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum ProblemTrack {
+  PROMPT  // Single-turn prompt engineering
+  AGENT   // Multi-step tool-use / agent orchestration
+  CONTEXT // Context window engineering / retrieval
+}
+
+enum Difficulty {
+  EASY
+  MEDIUM
+  HARD
+  EXPERT
+}
+
+enum SubmissionStatus {
+  PENDING  // Received, not yet picked up by worker
+  RUNNING  // Worker is actively processing
+  SCORED   // Fully graded — outcomeScore + processScore set
+  FAILED   // Worker encountered an unrecoverable error
+}
+
+enum EvaluatorType {
+  EXACT_MATCH       // String / JSON exact equality
+  SEMANTIC_SIMILARITY // Embedding cosine similarity vs threshold
+  REGEX             // Output must satisfy regex pattern
+  CUSTOM_SCRIPT     // Problem-specific grader script in sandbox
+  LLM_OUTCOME       // LLM-as-judge for outcome (must use pinned model)
+}
+
+enum JobStatus {
+  CREATED
+  ACTIVE
+  COMPLETED
+  FAILED
+  EXPIRED
+  CANCELLED
+}
+
+enum UserTier {
+  FREE
+  PRO
+  ADMIN
+}
+
+// ─── Models ──────────────────────────────────────────────────────────────────
+
+/// Synced from Clerk via webhook — clerkId is the primary external key.
+model User {
+  id        String   @id @default(cuid())
+  clerkId   String   @unique
+  handle    String   @unique                     // Public username / leaderboard display name
+  email     String   @unique
+  avatarUrl String?
+  tier      UserTier @default(FREE)
+  bio       String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  submissions      Submission[]
+  leaderboardEntries LeaderboardEntry[]
+
+  @@index([clerkId])
+  @@index([handle])
+}
+
+/// A scoreable challenge. outcomeWeightPct + processWeightPct must sum to 100.
+model Problem {
+  id                String        @id @default(cuid())
+  slug              String        @unique          // URL-safe identifier, e.g. "prompt-sql-generator"
+  title             String
+  description       String        // Markdown-formatted problem statement
+  track             ProblemTrack
+  difficulty        Difficulty
+  tags              String[]                       // e.g. ["sql", "few-shot", "chain-of-thought"]
+  constraints       String?       // Markdown — token limits, model restrictions, etc.
+  scoringRubric     String?       // Markdown — shown to user before submission
+  evaluatorType     EvaluatorType @default(EXACT_MATCH)
+  evaluatorConfig   Json?         // Evaluator-specific config (e.g. similarity threshold)
+
+  // Score weighting — must sum to 100. Tunable per problem.
+  outcomeWeightPct  Int           @default(70)
+  processWeightPct  Int           @default(30)
+
+  // Sandbox config overrides (worker falls back to env defaults)
+  sandboxImage      String?       // Docker image override; null = use SANDBOX_IMAGE env
+  sandboxTimeoutMs  Int?          // null = use SANDBOX_TIMEOUT_MS env
+  sandboxMemoryMb   Int?          // null = use SANDBOX_MEMORY_LIMIT_MB env
+
+  isPublished       Boolean       @default(false)
+  isArchived        Boolean       @default(false)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  goldenDatasets    GoldenDataset[]
+  submissions       Submission[]
+  leaderboardEntries LeaderboardEntry[]
+
+  @@index([slug])
+  @@index([track, difficulty])
+  @@index([isPublished, isArchived])
+}
+
+/// A single input/expected-output pair used for outcome scoring.
+/// A Problem can have multiple golden datasets (averaged or min/max scored).
+model GoldenDataset {
+  id             String   @id @default(cuid())
+  problemId      String
+  label          String?                          // Human-readable name, e.g. "edge-case-nulls"
+  inputPayload   Json                             // What is sent to the submission runtime
+  expectedOutput Json                             // Ground truth output for comparison
+  metadata       Json?                            // Extra context (weights, notes, etc.)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  problem        Problem  @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@index([problemId])
+}
+
+/// One attempt by a user against a Problem.
+/// interactionTrace is NEVER pruned — full trace always stored (design rule #2).
+model Submission {
+  id               String           @id @default(cuid())
+  userId           String
+  problemId        String
+
+  status           SubmissionStatus @default(PENDING)
+
+  // The full interaction between the user's prompt/agent and the LLM/sandbox.
+  // For PROMPT track: [{role, content, model, latencyMs, tokenCount}]
+  // For AGENT track:  [{type, input, output, toolName?, latencyMs?}]
+  // This field is APPEND-ONLY — the worker may extend it but never overwrites.
+  interactionTrace Json             @default("[]")
+
+  // The raw final output produced by the submission (string or JSON)
+  rawOutput        Json?
+
+  // Scores — written by worker after grading
+  outcomeScore     Float?           // 0.0 – 1.0
+  processScore     Float?           // 0.0 – 1.0
+  finalScore       Float?           // weighted combination per Problem weights
+
+  // Error info when status = FAILED
+  errorMessage     String?
+  errorCode        String?
+
+  submittedAt      DateTime         @default(now())
+  scoredAt         DateTime?
+  updatedAt        DateTime         @updatedAt
+
+  user             User             @relation(fields: [userId], references: [id])
+  problem          Problem          @relation(fields: [problemId], references: [id])
+  score            Score?
+  job              Job?
+
+  @@index([userId])
+  @@index([problemId])
+  @@index([status])
+  @@index([userId, problemId])
+  @@index([finalScore])
+}
+
+/// Detailed per-dimension score breakdown for a Submission.
+/// Stores the pinned LLM judge model version used — never "latest".
+model Score {
+  id                  String     @id @default(cuid())
+  submissionId        String     @unique
+  problemId           String
+
+  // Raw outcome score before weighting
+  outcomeRaw          Float                         // 0.0 – 1.0
+  outcomeDetails      Json?                         // Evaluator-specific details
+
+  // Raw process score before weighting
+  processRaw          Float                         // 0.0 – 1.0
+  processDimensions   Json?                         // {clarity, efficiency, safety, reasoning} each 0–1
+  processJudgeFeedback String?                      // LLM judge narrative
+
+  // Pinned model used for process judging (design rule #3)
+  judgeModel          String                        // e.g. "claude-3-5-sonnet-20241022"
+  judgePromptVersion  String?                       // Semver of the judge prompt template used
+  judgeLatencyMs      Int?
+
+  // Weighted final
+  finalScore          Float                         // 0.0 – 1.0
+
+  createdAt           DateTime   @default(now())
+
+  submission          Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@index([problemId])
+  @@index([finalScore])
+}
+
+/// Best score per user per problem — materialized and updated by the worker
+/// after each successful scoring. Used for fast leaderboard queries.
+model LeaderboardEntry {
+  id               String   @id @default(cuid())
+  userId           String
+  problemId        String
+  rank             Int?                              // Computed rank; null until ranked job runs
+  bestFinalScore   Float                             // Highest finalScore across all submissions
+  bestSubmissionId String?                           // FK to the winning Submission
+  submissionCount  Int      @default(1)
+  lastSubmittedAt  DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  user             User     @relation(fields: [userId], references: [id])
+  problem          Problem  @relation(fields: [problemId], references: [id])
+
+  @@unique([userId, problemId])
+  @@index([problemId, bestFinalScore])
+  @@index([userId])
+}
+
+/// Mirrors pg-boss job state for observability — written by the worker.
+/// One Job per Submission; retries tracked via attemptCount.
+model Job {
+  id             String    @id @default(cuid())
+  pgBossId       String    @unique               // pg-boss job UUID
+  submissionId   String    @unique
+  queueName      String    @default("grade-submission")
+  status         JobStatus @default(CREATED)
+  payload        Json?                           // Job input payload snapshot
+  output         Json?                           // Job output / error snapshot
+  attemptCount   Int       @default(0)
+  maxAttempts    Int       @default(3)
+  createdAt      DateTime  @default(now())
+  startedAt      DateTime?
+  completedAt    DateTime?
+  failedAt       DateTime?
+  updatedAt      DateTime  @updatedAt
+
+  submission     Submission @relation(fields: [submissionId], references: [id])
+
+  @@index([submissionId])
+  @@index([status])
+  @@index([pgBossId])
+}

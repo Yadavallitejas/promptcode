@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "paths": {
+      "@promptcode/db": ["../../packages/db/src/index.ts"]
+    }
+  },
+  "include": ["src/**/*", "../../packages/db/src/**/*"],
+  "exclude": ["node_modules", "dist"]
+}

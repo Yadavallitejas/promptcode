@@ -1,0 +1,33 @@
+{
+  "name": "@promptcode/db",
+  "version": "0.0.0",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "require": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc --project tsconfig.json",
+    "db:generate": "prisma generate --env-file ../../.env",
+    "db:migrate": "prisma migrate dev --env-file ../../.env",
+    "db:migrate:prod": "prisma migrate deploy --env-file ../../.env",
+    "db:push": "prisma db push --env-file ../../.env",
+    "db:studio": "prisma studio --env-file ../../.env",
+    "db:seed": "tsx prisma/seed.ts",
+    "db:seed-problems": "tsx scripts/seed-problems.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@prisma/client": "^5.19.1"
+  },
+  "devDependencies": {
+    "prisma": "^5.19.1",
+    "tsx": "^4.19.1",
+    "typescript": "^5.5.4"
+  }
+}
