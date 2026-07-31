@@ -13,6 +13,7 @@
     "db:studio": "pnpm --filter @promptcode/db db:studio",
     "db:seed": "pnpm --filter @promptcode/db db:seed",
     "db:seed-problems": "pnpm --filter @promptcode/db db:seed-problems",
+    "test:grader": "pnpm --filter @promptcode/worker test:grader",
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm -r lint",
     "format": "prettier --write \"**/*.{ts,tsx,js,json,md}\" --ignore-path .gitignore"

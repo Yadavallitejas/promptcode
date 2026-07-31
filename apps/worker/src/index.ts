@@ -1,27 +1,37 @@
 import PgBoss from "pg-boss";
 import { prisma } from "@promptcode/db";
 import { gradeSubmission } from "./jobs/grade-submission.js";
+import { startPoller, stopPoller } from "./poller.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
-// promptcode Worker — pg-boss bootstrap
+// promptcode Worker — pg-boss bootstrap + deterministic DB poller
 //
-// This process subscribes to the "grade-submission" queue and orchestrates
-// the full grading pipeline: sandbox execution → outcome scoring →
-// LLM process judging → score aggregation.
+// Two grading paths:
+//   1. DB Poller (Step 1.5): polls Job table every 5s, runs EXACT/FUZZY grading.
+//   2. pg-boss subscriber (Step 1.6+): receives grade-submission queue events,
+//      runs full pipeline including LLM judge + sandbox.
+//
+// The DB poller handles all deterministic problems (EXACT_MATCH, FUZZY_MATCH).
+// LLM_JUDGE and SANDBOX_TEST are handled by the full pg-boss pipeline.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const QUEUE_NAME = "grade-submission";
 const DATABASE_URL = process.env.DATABASE_URL;
 const LLM_JUDGE_MODEL = process.env.LLM_JUDGE_MODEL;
 
-// Design rule #3: worker refuses to start without a pinned judge model
 if (!DATABASE_URL) {
   console.error("[worker] FATAL: DATABASE_URL is not set");
   process.exit(1);
 }
+
+// Design rule §3: warn (not fatal) — deterministic grader works without it.
+// Full LLM judge pipeline (Step 1.6) requires it.
 if (!LLM_JUDGE_MODEL) {
-  console.error("[worker] FATAL: LLM_JUDGE_MODEL is not set. Must be a pinned model string (e.g. claude-3-5-sonnet-20241022). Never use 'latest'.");
-  process.exit(1);
+  console.warn(
+    "[worker] WARNING: LLM_JUDGE_MODEL is not set. " +
+    "Deterministic grading (EXACT_MATCH, FUZZY_MATCH) will work, " +
+    "but LLM_JUDGE problems will remain in GRADING state until Step 1.6 is wired."
+  );
 }
 
 const boss = new PgBoss({
@@ -110,7 +120,11 @@ async function start() {
   );
 
   console.log(`[worker] Subscribed to queue: ${QUEUE_NAME}`);
-  console.log(`[worker] Judge model: ${LLM_JUDGE_MODEL}`);
+  console.log(`[worker] Judge model: ${LLM_JUDGE_MODEL ?? "(not set — deterministic only)"}`);
+
+  // ── Start the deterministic DB poller (Step 1.5) ─────────────────────────
+  startPoller();
+
   console.log("[worker] Ready. Waiting for jobs...");
 }
 
@@ -122,6 +136,7 @@ start().catch((err) => {
 // Graceful shutdown
 async function shutdown(signal: string) {
   console.log(`[worker] ${signal} received. Shutting down gracefully...`);
+  stopPoller();
   await boss.stop({ graceful: true, timeout: 30_000 });
   await prisma.$disconnect();
   process.exit(0);
@@ -129,3 +144,4 @@ async function shutdown(signal: string) {
 
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
+
