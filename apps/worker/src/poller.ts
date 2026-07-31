@@ -272,7 +272,7 @@ async function gradeOne(submissionId: string): Promise<void> {
       payload: {
         gradingMethod,
         outcomeScore: gradeResult.outcomeScore,
-        processScore: processScorePlaceholder,
+        processScore: processScore,
         finalScore,
         details: gradeResult.details,
       },
