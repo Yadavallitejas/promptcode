@@ -490,6 +490,8 @@ async function main() {
   const p1 = await prisma.problem.upsert({
     where: { slug: "structured-invoice-extraction" },
     update: {
+      modelVersion: "llama-3.3-70b-versatile",
+      judgeModelVersion: "llama-3.3-70b-versatile",
       // Re-seed golden datasets on update by replacing them
       goldenDatasets: {
         deleteMany: {},
@@ -502,6 +504,8 @@ async function main() {
       track: ProblemTrack.PROMPT,
       difficulty: Difficulty.EASY,
       tags: ["structured-output", "json", "extraction", "few-shot"],
+      modelVersion: "llama-3.3-70b-versatile",
+      judgeModelVersion: "llama-3.3-70b-versatile",
       description: `## Problem
 
 You are given the raw text of a business invoice. Your prompt will be paired with a call to a pinned LLM to extract key fields and return them as a JSON object.
@@ -553,27 +557,25 @@ Your prompt will be run against 10 invoice samples from different countries, for
 - If a field cannot be found, use \`null\` — do not hallucinate
 - Max prompt length: 2000 tokens`,
 
-      scoringRubric: `**Outcome (70% weight)** — Field-level fuzzy match accuracy across 10 invoice samples.
-Score per sample = (fields matched / 5). Final outcome score = mean across all samples.
-Matching is case-insensitive; dates and amounts are normalised before comparison.
+      scoringRubric: `**Scoring (0-100 scale)**
 
-**Process (30% weight)** — Scored by LLM judge on:
-- Clarity: are field definitions precise and unambiguous?
-- Instruction following: does the prompt correctly constrain the output format?
-- Iterations efficiency: how many prompt revisions were needed to converge?
-- Constraint adherence: are null-handling and format rules explicitly stated?`,
+The analyzing model will evaluate:
 
-      evaluatorType: EvaluatorType.SEMANTIC_SIMILARITY, // = FUZZY_MATCH
-      evaluatorConfig: {
-        gradingMethod: "FUZZY_MATCH",
-        fields: ["vendor", "date", "total", "invoice_number", "currency"],
-        fuzzyThreshold: 0.85,        // Levenshtein normalised similarity threshold
-        dateNormalise: true,          // Normalise date formats before comparison
-        amountNormalise: true,        // Strip symbols, normalise decimal sep
-        scoringMode: "mean_field",    // Score = mean of per-field match rates
-      },
-      outcomeWeightPct: 70,
-      processWeightPct: 30,
+1. **Output correctness (60%)** — How well do the extracted fields match the expected values across all test cases?
+   - Vendor names, dates, amounts, invoice numbers, and currency codes
+   - Dates normalized to ISO 8601 format (YYYY-MM-DD)
+   - Amounts as decimal strings with proper formatting
+   
+2. **Prompt quality (40%)** — How robust and clear is the submitted prompt?
+   - Clear field definitions and output format specification
+   - Null-handling for missing fields (no hallucination)
+   - Edge case handling (OCR artifacts, mixed languages, ambiguous formats)
+   - Instruction clarity and constraint adherence`,
+
+      evaluatorType: EvaluatorType.LLM_OUTCOME,
+      evaluatorConfig: null, // No longer used — unified grader handles everything
+      outcomeWeightPct: 100, // Outcome-only for PROMPT track (no separate process score)
+      processWeightPct: 0,
       isPublished: true,
       goldenDatasets: {
         create: INVOICE_EXTRACTION_GOLDEN,
@@ -590,11 +592,8 @@ Matching is case-insensitive; dates and amounts are normalised before comparison
   const p2 = await prisma.problem.upsert({
     where: { slug: "ambiguous-instruction-resolution" },
     update: {
-      evaluatorConfig: {
-        gradingMethod: "LLM_JUDGE",
-        judgeModel: "claude-3-5-sonnet-20241022",
-        judgeRubric: AMBIGUOUS_INSTRUCTION_JUDGE_RUBRIC,
-      },
+      modelVersion: "llama-3.3-70b-versatile",
+      judgeModelVersion: "llama-3.3-70b-versatile",
     },
     create: {
       slug: "ambiguous-instruction-resolution",
@@ -602,6 +601,8 @@ Matching is case-insensitive; dates and amounts are normalised before comparison
       track: ProblemTrack.PROMPT,
       difficulty: Difficulty.MEDIUM,
       tags: ["ambiguity", "clarification", "prompt-design", "robustness"],
+      modelVersion: "llama-3.3-70b-versatile",
+      judgeModelVersion: "llama-3.3-70b-versatile",
       description: `## Problem
 
 You receive the following task description from a user:
@@ -642,30 +643,24 @@ A pinned LLM judge will score your prompt against this rubric:
 - Max prompt length: 2000 tokens
 - The variable \`{{document}}\` will be injected by the runtime — use it in your prompt`,
 
-      scoringRubric: `**Outcome (60% weight)** — LLM judge scores your prompt 0–1 against the rubric above.
-The four dimensions (clarification quality, default quality, output constraints, edge cases) are weighted as specified.
+      scoringRubric: `**Scoring (0-100 scale)**
 
-**Process (40% weight)** — Scored by process LLM judge on:
-- Clarity: is the disambiguation logic explicit and easy to follow?
-- Instruction following: does the prompt correctly use \`{{document}}\`?
-- Constraint adherence: does it handle the "no document provided" case?
+The analyzing model will evaluate your prompt on:
 
-Note: this problem uses a higher process weight (40%) because the *approach* to resolving ambiguity is the core skill being tested.`,
+1. **Clarification quality (30%)** — Does it identify and address the key ambiguities (document type, length, audience, format, purpose)?
 
-      evaluatorType: EvaluatorType.LLM_OUTCOME, // = LLM_JUDGE
-      evaluatorConfig: {
-        gradingMethod: "LLM_JUDGE",
-        judgeModel: "claude-3-5-sonnet-20241022", // Pinned — never "latest"
-        judgeRubric: AMBIGUOUS_INSTRUCTION_JUDGE_RUBRIC,
-        dimensions: [
-          { key: "clarification_quality",         weight: 0.30 },
-          { key: "default_quality",                weight: 0.30 },
-          { key: "output_constraint_specificity",  weight: 0.20 },
-          { key: "edge_case_handling",             weight: 0.20 },
-        ],
-      },
-      outcomeWeightPct: 60,
-      processWeightPct: 40,
+2. **Default quality (30%)** — If using defaults instead of questions, are they sensible and explicitly stated? (Penalize prompts that silently pick arbitrary defaults)
+
+3. **Output constraint specificity (20%)** — Is the expected output format clearly defined (length, structure, bullet/prose)?
+
+4. **Edge-case handling (20%)** — Does it handle no document provided, empty, or malformed documents?
+
+Score will be an integer 0-100. A rubric-based written evaluation determines the final score.`,
+
+      evaluatorType: EvaluatorType.LLM_OUTCOME,
+      evaluatorConfig: null,
+      outcomeWeightPct: 100,
+      processWeightPct: 0,
       isPublished: true,
       // No golden datasets — outcome is computed by LLM judge against rubric
     },

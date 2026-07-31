@@ -8,10 +8,10 @@
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
     "test:grader": "tsx --env-file=../../.env scripts/test-grader.ts",
-    "test:injection": "tsx scripts/test-injection.ts"
+    "test:injection": "tsx --env-file=../../.env scripts/test-injection.ts",
+    "verify:migration": "tsx --env-file=../../.env scripts/verify-migration.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.30.0",
     "@promptcode/db": "workspace:*",
     "dockerode": "^4.0.2",
     "openai": "^4.57.3",

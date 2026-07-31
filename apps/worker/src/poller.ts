@@ -151,7 +151,7 @@ async function gradeOne(submissionId: string): Promise<void> {
   const modelVersion =
     (evaluatorConfig?.["judgeModel"] as string | undefined) ??
     process.env.LLM_JUDGE_MODEL ??
-    "claude-3-5-sonnet-20241022";
+    "llama-3.3-70b-versatile";
 
   // 4. Run deterministic grader
   const gradeResult = await runDeterministicGrader({

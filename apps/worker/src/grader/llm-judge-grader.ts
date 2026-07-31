@@ -27,7 +27,7 @@ export interface LLMJudgeInput {
   problemTitle: string;
   problemDescription: string;
   scoringRubric: string | null;       // Markdown rubric from Problem row
-  judgeModel: string;                 // Pinned — e.g. "grok-3"
+  judgeModel: string;                 // Pinned — e.g. "openai/gpt-oss-120b"
   maxTokens?: number;
 }
 
@@ -45,7 +45,7 @@ export interface LLMJudgeResult {
 }
 
 // ── Prompt version — bump when rubric changes ────────────────────────────────
-export const JUDGE_PROMPT_VERSION = "2.0.0-grok";
+export const JUDGE_PROMPT_VERSION = "2.0.0-groq";
 
 // ── Main entry point ──────────────────────────────────────────────────────────
 

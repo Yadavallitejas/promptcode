@@ -98,6 +98,10 @@ model Problem {
   evaluatorType     EvaluatorType @default(EXACT_MATCH)
   evaluatorConfig   Json?         // Evaluator-specific config (e.g. similarity threshold)
 
+  // Model versions — pinned, never "latest"
+  modelVersion      String        @default("llama-3.3-70b-versatile") // Target model being prompted
+  judgeModelVersion String?       // Analyzing model for grading; defaults to modelVersion if unset
+
   // Score weighting — must sum to 100. Tunable per problem.
   outcomeWeightPct  Int           @default(70)
   processWeightPct  Int           @default(30)
@@ -189,22 +193,17 @@ model Score {
   submissionId        String     @unique
   problemId           String
 
-  // Raw outcome score before weighting
-  outcomeRaw          Float                         // 0.0 – 1.0
-  outcomeDetails      Json?                         // Evaluator-specific details
+  // Final score — 0 to 100 (integer scale for direct display)
+  finalScore          Int                           // 0 – 100
 
-  // Raw process score before weighting
-  processRaw          Float                         // 0.0 – 1.0
-  processDimensions   Json?                         // {clarity, efficiency, safety, reasoning} each 0–1
-  processJudgeFeedback String?                      // LLM judge narrative
+  // Detailed breakdown from judge model
+  breakdown           Json?                         // { rationale, formatCheck, rawScore, dimensions, etc. }
 
-  // Pinned model used for process judging (design rule #3)
-  judgeModel          String                        // e.g. "claude-3-5-sonnet-20241022"
+  // Pinned models used
+  targetModel         String                        // e.g. "llama-3.3-70b-versatile" (the model being prompted)
+  judgeModel          String                        // e.g. "openai/gpt-oss-120b" (the analyzing model)
   judgePromptVersion  String?                       // Semver of the judge prompt template used
   judgeLatencyMs      Int?
-
-  // Weighted final
-  finalScore          Float                         // 0.0 – 1.0
 
   createdAt           DateTime   @default(now())
 

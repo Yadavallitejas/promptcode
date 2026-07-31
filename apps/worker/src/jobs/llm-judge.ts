@@ -1,4 +1,4 @@
-import Anthropic from "@anthropic-ai/sdk";
+import OpenAI from "openai";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // llm-judge — Process quality scoring via a pinned LLM model
@@ -17,7 +17,10 @@ import Anthropic from "@anthropic-ai/sdk";
 // ─────────────────────────────────────────────────────────────────────────────
 
 const JUDGE_MODEL = process.env.LLM_JUDGE_MODEL!; // Validated at startup
-const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+const groq = new OpenAI({
+  apiKey: process.env.GROQ_API_KEY ?? "",
+  baseURL: "https://api.groq.com/openai/v1",
+});
 
 // Versioned judge prompt — bump this string when rubric changes.
 // Stored on Score.judgePromptVersion for reproducibility.
@@ -68,15 +71,17 @@ export async function judgeProcess(input: JudgeInput): Promise<JudgeResult> {
   const systemPrompt = buildSystemPrompt(track);
   const userPrompt = buildUserPrompt(input);
 
-  const response = await anthropic.messages.create({
+  const response = await groq.chat.completions.create({
     model: JUDGE_MODEL, // Always pinned — never "latest"
     max_tokens: 1024,
-    system: systemPrompt,
-    messages: [{ role: "user", content: userPrompt }],
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userPrompt },
+    ],
   });
 
   const latencyMs = Date.now() - startedAt;
-  const text = response.content[0]?.type === "text" ? response.content[0].text : "";
+  const text = response.choices[0]?.message?.content ?? "";
 
   const parsed = parseJudgeResponse(text, track);
 

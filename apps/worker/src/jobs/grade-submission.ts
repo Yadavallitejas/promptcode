@@ -1,18 +1,22 @@
 import { prisma } from "@promptcode/db";
-import { runSandbox } from "./run-sandbox.js";
-import { scoreOutcome } from "./outcome-scorer.js";
-import { judgeProcess } from "./llm-judge.js";
-import { aggregateScore } from "./score-aggregator.js";
+import { runUnifiedGrader } from "../grader/unified-grader.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
-// grade-submission — Main orchestrator
+// grade-submission — Unified grading for PROMPT track
 //
 // Pipeline:
 //   1. Load submission + problem + golden datasets
-//   2. Run sandbox (captures interactionTrace)
-//   3. Score outcome vs golden datasets
-//   4. Judge process via pinned LLM
-//   5. Aggregate final score + update DB
+//   2. Run unified grader:
+//      a. Call target model (problem.modelVersion) with submitted prompt
+//      b. Check format if constraints specify one
+//      c. Call judge model (problem.judgeModelVersion) to score 0-100
+//      d. Apply injection penalty if detected
+//   3. Persist score + update submission status
+//   4. Update leaderboard
+//
+// Design: Every PROMPT submission gets ONE score from the analyzing model
+// that judges output against problem statement — no split between deterministic
+// and LLM paths.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function gradeSubmission(submissionId: string): Promise<void> {
@@ -30,72 +34,109 @@ export async function gradeSubmission(submissionId: string): Promise<void> {
 
   const { problem } = submission;
 
+  if (problem.track !== "PROMPT") {
+    throw new Error(
+      `Unified grader only supports PROMPT track. Problem ${problem.slug} is ${problem.track}.`
+    );
+  }
+
   if (problem.goldenDatasets.length === 0) {
     throw new Error(`Problem ${problem.id} has no active golden datasets`);
   }
 
-  // ── 2. Run sandbox ────────────────────────────────────────────────────────
-  const sandboxResult = await runSandbox({
+  const submissionContent = extractSubmissionContent(submission.interactionTrace);
+
+  if (!submissionContent) {
+    throw new Error(`Submission ${submissionId} has no content to grade`);
+  }
+
+  // ── 2. Run unified grader ─────────────────────────────────────────────────
+  const judgeModelVersion = problem.judgeModelVersion ?? problem.modelVersion;
+
+  const graderResult = await runUnifiedGrader({
     submissionId,
-    track: problem.track,
-    content: extractSubmissionContent(submission.interactionTrace),
-    goldenDatasets: problem.goldenDatasets.map((gd: { id: string; inputPayload: unknown }) => ({
-      id: gd.id,
-      inputPayload: gd.inputPayload,
-    })),
-
-    imageOverride: problem.sandboxImage ?? undefined,
-    timeoutMs: problem.sandboxTimeoutMs ?? undefined,
-    memoryMb: problem.sandboxMemoryMb ?? undefined,
-  });
-
-  // Append sandbox trace entries (never overwrite — design rule #2)
-  const updatedTrace = [
-    ...(submission.interactionTrace as unknown[]),
-    ...sandboxResult.traceEntries,
-  ];
-
-  await prisma.submission.update({
-    where: { id: submissionId },
-    data: {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      interactionTrace: JSON.parse(JSON.stringify(updatedTrace)) as any,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      rawOutput: JSON.parse(JSON.stringify(sandboxResult.rawOutput)) as any,
-    },
-  });
-
-
-  // ── 3. Outcome scoring ────────────────────────────────────────────────────
-  const outcomeResult = await scoreOutcome({
-    evaluatorType: problem.evaluatorType,
-    evaluatorConfig: problem.evaluatorConfig as Record<string, unknown> | null,
-    rawOutput: sandboxResult.rawOutput,
+    submissionContent,
+    problemTitle: problem.title,
+    problemDescription: problem.description,
+    problemConstraints: problem.constraints,
+    scoringRubric: problem.scoringRubric,
+    modelVersion: problem.modelVersion,
+    judgeModelVersion,
     goldenDatasets: problem.goldenDatasets,
   });
 
-  // ── 4. LLM process judging ────────────────────────────────────────────────
-  const processResult = await judgeProcess({
-    submissionId,
-    track: problem.track,
-    interactionTrace: updatedTrace,
-    problem: {
-      title: problem.title,
-      description: problem.description,
-      constraints: problem.constraints,
-    },
+  const now = new Date();
+
+  // ── 3. Persist score + update submission ─────────────────────────────────
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await prisma.$transaction(async (tx: any) => {
+    // Create Score record
+    await tx.score.create({
+      data: {
+        submissionId,
+        problemId: problem.id,
+        finalScore: graderResult.finalScore,
+        breakdown: graderResult.breakdown as Record<string, unknown>,
+        targetModel: graderResult.targetModel,
+        judgeModel: graderResult.judgeModel,
+        judgePromptVersion: graderResult.judgePromptVersion,
+        judgeLatencyMs: graderResult.totalLatencyMs,
+      },
+    });
+
+    // Update Submission with SCORED status
+    // Store finalScore as float 0-1 for backward compat with existing code
+    const finalScoreFloat = graderResult.finalScore / 100;
+
+    await tx.submission.update({
+      where: { id: submissionId },
+      data: {
+        status: "SCORED",
+        finalScore: finalScoreFloat,
+        scoredAt: now,
+      },
+    });
+
+    // ── 4. Upsert LeaderboardEntry ───────────────────────────────────────────
+    const existing = await tx.leaderboardEntry.findUnique({
+      where: { userId_problemId: { userId: submission.userId, problemId: problem.id } },
+      select: { bestFinalScore: true, submissionCount: true },
+    });
+
+    if (!existing) {
+      await tx.leaderboardEntry.create({
+        data: {
+          userId: submission.userId,
+          problemId: problem.id,
+          bestFinalScore: finalScoreFloat,
+          bestSubmissionId: submissionId,
+          submissionCount: 1,
+          lastSubmittedAt: now,
+        },
+      });
+    } else {
+      await tx.leaderboardEntry.update({
+        where: {
+          userId_problemId: { userId: submission.userId, problemId: problem.id },
+        },
+        data: {
+          submissionCount: { increment: 1 },
+          lastSubmittedAt: now,
+          // Only update best score if this submission is better
+          ...(finalScoreFloat > existing.bestFinalScore
+            ? { bestFinalScore: finalScoreFloat, bestSubmissionId: submissionId }
+            : {}),
+        },
+      });
+    }
   });
 
-  // ── 5. Aggregate + persist ────────────────────────────────────────────────
-  await aggregateScore({
-    submissionId,
-    problemId: problem.id,
-    userId: submission.userId,
-    outcomeResult,
-    processResult,
-    outcomeWeightPct: problem.outcomeWeightPct,
-    processWeightPct: problem.processWeightPct,
-  });
+  console.log(
+    `[grade-submission] Submission ${submissionId} scored: ` +
+      `${graderResult.finalScore}/100 ` +
+      `(injection=${graderResult.breakdown.injectionFlagged ? "YES" : "NO"}, ` +
+      `latency=${(graderResult.totalLatencyMs / 1000).toFixed(1)}s)`
+  );
 }
 
 // Extracts the original submission content from the first trace entry
