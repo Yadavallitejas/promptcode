@@ -13,13 +13,13 @@
   },
   "scripts": {
     "build": "tsc --project tsconfig.json",
-    "db:generate": "prisma generate --env-file ../../.env",
-    "db:migrate": "prisma migrate dev --env-file ../../.env",
-    "db:migrate:prod": "prisma migrate deploy --env-file ../../.env",
-    "db:push": "prisma db push --env-file ../../.env",
-    "db:studio": "prisma studio --env-file ../../.env",
-    "db:seed": "tsx prisma/seed.ts",
-    "db:seed-problems": "tsx scripts/seed-problems.ts",
+    "db:generate": "node --env-file=../../.env node_modules/prisma/build/index.js generate",
+    "db:migrate": "node --env-file=../../.env node_modules/prisma/build/index.js migrate dev",
+    "db:migrate:prod": "node --env-file=../../.env node_modules/prisma/build/index.js migrate deploy",
+    "db:push": "node --env-file=../../.env node_modules/prisma/build/index.js db push",
+    "db:studio": "node --env-file=../../.env node_modules/prisma/build/index.js studio",
+    "db:seed": "tsx --env-file=../../.env prisma/seed.ts",
+    "db:seed-problems": "tsx --env-file=../../.env scripts/seed-problems.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

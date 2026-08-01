@@ -44,7 +44,7 @@ export async function gradeSubmission(submissionId: string): Promise<void> {
     throw new Error(`Problem ${problem.id} has no active golden datasets`);
   }
 
-  const submissionContent = extractSubmissionContent(submission.interactionTrace);
+  const submissionContent = extractSubmissionContent(submission.interactionTrace, submission.rawOutput);
 
   if (!submissionContent) {
     throw new Error(`Submission ${submissionId} has no content to grade`);
@@ -139,9 +139,47 @@ export async function gradeSubmission(submissionId: string): Promise<void> {
   );
 }
 
-// Extracts the original submission content from the first trace entry
-function extractSubmissionContent(trace: unknown): string {
-  if (!Array.isArray(trace) || trace.length === 0) return "";
-  const first = trace[0] as Record<string, unknown>;
-  return typeof first["content"] === "string" ? first["content"] : "";
+// Extracts the original submission content from rawOutput or interactionTrace payload entries
+function extractSubmissionContent(trace: unknown, rawOutput?: unknown): string {
+  // 1. Check rawOutput if string or object
+  if (typeof rawOutput === "string" && rawOutput.trim()) {
+    return rawOutput;
+  }
+  if (rawOutput && typeof rawOutput === "object") {
+    const rawObj = rawOutput as Record<string, unknown>;
+    if (typeof rawObj["content"] === "string" && rawObj["content"].trim()) {
+      return rawObj["content"];
+    }
+  }
+
+  // 2. Check interactionTrace array
+  if (Array.isArray(trace) && trace.length > 0) {
+    for (let i = trace.length - 1; i >= 0; i--) {
+      const item = trace[i] as Record<string, unknown>;
+      if (!item) continue;
+
+      // Check payload.content
+      const payload = item["payload"] as Record<string, unknown> | undefined;
+      if (typeof payload?.["content"] === "string" && payload["content"].trim()) {
+        return payload["content"];
+      }
+
+      // Check payload.snapshot
+      if (typeof payload?.["snapshot"] === "string" && payload["snapshot"].trim()) {
+        return payload["snapshot"];
+      }
+
+      // Check item.content
+      if (typeof item["content"] === "string" && item["content"].trim()) {
+        return item["content"];
+      }
+    }
+  }
+
+  // 3. Fallback: stringify trace if non-empty string
+  if (typeof trace === "string" && trace.trim()) {
+    return trace;
+  }
+
+  return "";
 }
