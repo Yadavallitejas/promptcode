@@ -44,12 +44,12 @@ export interface UnifiedGraderResult {
     formatCheck?: {
       valid: boolean;
       message: string;
-    };
+    } | undefined;
     perDatasetScores?: Array<{
       label: string | null;
       score: number;
       output: string;
-    }>;
+    }> | undefined;
   };
   targetModel: string;
   judgeModel: string;
@@ -204,7 +204,7 @@ rationale must be specific to the problem — not generic praise or criticism.`;
 function buildJudgeUserPrompt(params: {
   problemTitle: string;
   problemDescription: string;
-  scoringRubric?: string | null;
+  scoringRubric?: string | null | undefined;
   submissionContent: string;
   outputs: Array<{
     label: string | null;

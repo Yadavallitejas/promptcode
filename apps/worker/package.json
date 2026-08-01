@@ -15,7 +15,6 @@
     "@promptcode/db": "workspace:*",
     "dockerode": "^4.0.2",
     "openai": "^4.57.3",
-    "pg-boss": "^10.1.3",
     "zod": "^3.23.8"
   },
   "devDependencies": {

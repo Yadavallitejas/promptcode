@@ -238,7 +238,7 @@ model LeaderboardEntry {
 /// One Job per Submission; retries tracked via attemptCount.
 model Job {
   id             String    @id @default(cuid())
-  pgBossId       String    @unique               // pg-boss job UUID
+  pgBossId       String?   @unique               // Optional legacy pg-boss job UUID
   submissionId   String    @unique
   queueName      String    @default("grade-submission")
   status         JobStatus @default(CREATED)
