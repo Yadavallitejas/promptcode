@@ -129,6 +129,48 @@ export async function gradeSubmission(submissionId: string): Promise<void> {
         },
       });
     }
+
+    // ── 5. Update User Streak ────────────────────────────────────────────────
+    const user = await tx.user.findUnique({
+      where: { id: submission.userId },
+      select: { currentStreak: true, longestStreak: true, lastActiveDate: true },
+    });
+
+    if (user) {
+      const todayUtcDays = Math.floor(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) / (1000 * 60 * 60 * 24)
+      );
+
+      let newCurrentStreak = user.currentStreak;
+
+      if (!user.lastActiveDate) {
+        newCurrentStreak = 1;
+      } else {
+        const lastActive = new Date(user.lastActiveDate);
+        const lastUtcDays = Math.floor(
+          Date.UTC(lastActive.getUTCFullYear(), lastActive.getUTCMonth(), lastActive.getUTCDate()) /
+            (1000 * 60 * 60 * 24)
+        );
+        const diffDays = todayUtcDays - lastUtcDays;
+
+        if (diffDays === 1) {
+          newCurrentStreak = user.currentStreak + 1;
+        } else if (diffDays > 1) {
+          newCurrentStreak = 1;
+        }
+      }
+
+      const newLongestStreak = Math.max(user.longestStreak, newCurrentStreak);
+
+      await tx.user.update({
+        where: { id: submission.userId },
+        data: {
+          currentStreak: newCurrentStreak,
+          longestStreak: newLongestStreak,
+          lastActiveDate: now,
+        },
+      });
+    }
   });
 
   console.log(
