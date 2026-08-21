@@ -102,7 +102,7 @@ model Problem {
   evaluatorConfig   Json?         // Evaluator-specific config (e.g. similarity threshold)
 
   // Model versions — pinned, never "latest"
-  modelVersion      String        @default("llama-3.3-70b-versatile") // Target model being prompted
+  modelVersion      String        @default("openai/gpt-oss-120b") // Target model being prompted
   judgeModelVersion String?       // Analyzing model for grading; defaults to modelVersion if unset
 
   // Score weighting — must sum to 100. Tunable per problem.
@@ -203,7 +203,7 @@ model Score {
   breakdown           Json?                         // { rationale, formatCheck, rawScore, dimensions, etc. }
 
   // Pinned models used
-  targetModel         String                        // e.g. "llama-3.3-70b-versatile" (the model being prompted)
+  targetModel         String                        // e.g. "openai/gpt-oss-120b" (the model being prompted)
   judgeModel          String                        // e.g. "openai/gpt-oss-120b" (the analyzing model)
   judgePromptVersion  String?                       // Semver of the judge prompt template used
   judgeLatencyMs      Int?

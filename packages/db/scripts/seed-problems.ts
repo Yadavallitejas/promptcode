@@ -490,8 +490,8 @@ async function main() {
   const p1 = await prisma.problem.upsert({
     where: { slug: "structured-invoice-extraction" },
     update: {
-      modelVersion: "llama-3.3-70b-versatile",
-      judgeModelVersion: "llama-3.3-70b-versatile",
+      modelVersion: "openai/gpt-oss-120b",
+      judgeModelVersion: "openai/gpt-oss-120b",
       // Re-seed golden datasets on update by replacing them
       goldenDatasets: {
         deleteMany: {},
@@ -504,8 +504,8 @@ async function main() {
       track: ProblemTrack.PROMPT,
       difficulty: Difficulty.EASY,
       tags: ["structured-output", "json", "extraction", "few-shot"],
-      modelVersion: "llama-3.3-70b-versatile",
-      judgeModelVersion: "llama-3.3-70b-versatile",
+      modelVersion: "openai/gpt-oss-120b",
+      judgeModelVersion: "openai/gpt-oss-120b",
       description: `## Problem
 
 You are given the raw text of a business invoice. Your prompt will be paired with a call to a pinned LLM to extract key fields and return them as a JSON object.
@@ -592,8 +592,8 @@ The analyzing model will evaluate:
   const p2 = await prisma.problem.upsert({
     where: { slug: "ambiguous-instruction-resolution" },
     update: {
-      modelVersion: "llama-3.3-70b-versatile",
-      judgeModelVersion: "llama-3.3-70b-versatile",
+      modelVersion: "openai/gpt-oss-120b",
+      judgeModelVersion: "openai/gpt-oss-120b",
     },
     create: {
       slug: "ambiguous-instruction-resolution",
@@ -601,8 +601,8 @@ The analyzing model will evaluate:
       track: ProblemTrack.PROMPT,
       difficulty: Difficulty.MEDIUM,
       tags: ["ambiguity", "clarification", "prompt-design", "robustness"],
-      modelVersion: "llama-3.3-70b-versatile",
-      judgeModelVersion: "llama-3.3-70b-versatile",
+      modelVersion: "openai/gpt-oss-120b",
+      judgeModelVersion: "openai/gpt-oss-120b",
       description: `## Problem
 
 You receive the following task description from a user:

@@ -275,8 +275,11 @@ function parseJudgeResponse(
   responseText: string,
   submissionId: string
 ): { rawScore: number; rationale: string } {
+  // Strip reasoning/think tags (e.g. from models like qwen or deepseek)
+  const strippedThoughts = responseText.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+
   // Strip markdown fences if the model wrapped the JSON
-  const cleaned = responseText
+  const cleaned = strippedThoughts
     .replace(/^```(?:json)?\s*/im, "")
     .replace(/\s*```$/im, "")
     .trim();
