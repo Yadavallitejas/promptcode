@@ -1,7 +1,7 @@
 # Product Requirements Document
 ## AI-Native Skills Verification & Ranking Platform
 
-**Working name:** PromptRank *(placeholder only — this name is already live at promptrank.dev on an almost identical concept, and is heavily overused by unrelated SEO tools. Needs replacement before further external use — see §13.1)*
+**Working name:** Promptcode *(placeholder only — this name is already live at promptrank.dev on an almost identical concept, and is heavily overused by unrelated SEO tools. Needs replacement before further external use — see §13.1)*
 
 | | |
 |---|---|
