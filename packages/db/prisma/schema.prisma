@@ -3,9 +3,10 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // Design rules encoded here:
 //  • interactionTrace is never pruned — stored in full on every Submission
-//  • outcomeWeightPct + processWeightPct default to 70/30 (tunable per Problem)
-//  • LLM judge model version is stored on Score, never inferred from "latest"
-//  • GoldenDataset rows stored in Postgres; no external blob storage in Phase 0
+//  • outcomeWeightPct + processWeightPct sum to 100 (tunable per Problem)
+//  • Evaluator & model versions are pinned on Problem and recorded on Score
+//  • Hidden test cases (visibility = HIDDEN) are never exposed to client APIs
+//  • XP/points and Domain Skill Ratings are separate, idempotent systems
 // ─────────────────────────────────────────────────────────────────────────────
 
 generator client {
@@ -27,6 +28,7 @@ enum ProblemTrack {
 }
 
 enum Difficulty {
+  BEGINNER
   EASY
   MEDIUM
   HARD
@@ -36,16 +38,74 @@ enum Difficulty {
 enum SubmissionStatus {
   PENDING  // Received, not yet picked up by worker
   RUNNING  // Worker is actively processing
-  SCORED   // Fully graded — outcomeScore + processScore set
+  SCORED   // Fully graded
   FAILED   // Worker encountered an unrecoverable error
 }
 
 enum EvaluatorType {
-  EXACT_MATCH       // String / JSON exact equality
-  SEMANTIC_SIMILARITY // Embedding cosine similarity vs threshold
-  REGEX             // Output must satisfy regex pattern
-  CUSTOM_SCRIPT     // Problem-specific grader script in sandbox
-  LLM_OUTCOME       // LLM-as-judge for outcome (must use pinned model)
+  EXACT_MATCH         // String / JSON exact equality
+  SEMANTIC_SIMILARITY // Embedding / normalized similarity vs threshold
+  REGEX               // Output must satisfy regex pattern
+  CUSTOM_SCRIPT       // Problem-specific grader script in sandbox
+  LLM_OUTCOME         // LLM-as-judge for outcome (must use pinned model)
+}
+
+enum EvaluationStrategy {
+  DETERMINISTIC
+  AI_BASED
+  HYBRID
+}
+
+enum SubmissionType {
+  CODE
+  SQL
+  PROMPT
+  JSON_CONFIG
+  TRAINING_SCRIPT
+  MODEL_ARTIFACT
+  RAG_PIPELINE
+  AGENT_WORKFLOW
+  DOCKER_DEPLOYMENT
+  API_SERVICE
+  IMAGE_GENERATION
+  AUDIO_SPEECH
+  VIDEO_MULTIMODAL
+  RESEARCH_ARTIFACT
+}
+
+enum EvaluatorEngineType {
+  CODE_RUNNER
+  SQL_RUNNER
+  MATH_EVAL
+  DATA_SCIENCE_EVAL
+  ML_DL_EVAL
+  NLP_EVAL
+  CV_EVAL
+  PROMPT_HYBRID
+  CONTEXT_EVAL
+  RAG_EVAL
+  AGENT_SIM
+  MULTIMODAL_EVAL
+  SPEECH_AUDIO_EVAL
+  IMAGE_VIDEO_EVAL
+  SAFETY_SECURITY_EVAL
+  MLOPS_EVAL
+  RL_ROBOTICS_EVAL
+  RESEARCH_EVAL
+  JSON_CONFIG_EVAL
+}
+
+enum TestVisibility {
+  PUBLIC
+  HIDDEN
+}
+
+enum CompetitionStatus {
+  DRAFT
+  UPCOMING
+  ACTIVE
+  ENDED
+  CANCELLED
 }
 
 enum JobStatus {
@@ -67,107 +127,236 @@ enum UserTier {
 
 /// Synced from Clerk via webhook — clerkId is the primary external key.
 model User {
-  id        String   @id @default(cuid())
-  clerkId   String   @unique
-  handle    String   @unique                     // Public username / leaderboard display name
-  email     String   @unique
-  avatarUrl String?
-  tier      UserTier @default(FREE)
-  bio       String?
-  currentStreak Int  @default(0)
-  longestStreak Int  @default(0)
-  lastActiveDate DateTime?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id              String    @id @default(cuid())
+  clerkId         String    @unique
+  handle          String    @unique
+  email           String    @unique
+  displayName     String?
+  avatarUrl       String?
+  tier            UserTier  @default(FREE)
+  bio             String?
+  isPublicProfile Boolean   @default(true)
+  showSubmissions Boolean   @default(false)
+  totalXp         Int       @default(0)
+  globalRating    Int       @default(1200)
+  currentStreak   Int       @default(0)
+  longestStreak   Int       @default(0)
+  lastActiveDate  DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
-  submissions      Submission[]
-  leaderboardEntries LeaderboardEntry[]
+  submissions             Submission[]
+  submissionDrafts        SubmissionDraft[]
+  submissionArtifacts     SubmissionArtifact[]
+  leaderboardEntries      LeaderboardEntry[]
+  challengeProgress       UserChallengeProgress[]
+  domainRatings           DomainRating[]
+  ratingHistory           RatingHistory[]
+  xpEvents                XpEvent[]
+  achievements            UserAchievement[]
+  bookmarks               Bookmark[]
+  competitionParticipations CompetitionParticipant[]
+  authoredProblems        Problem[]                @relation("AuthoredProblems")
+  createdCompetitions     Competition[]            @relation("CreatedCompetitions")
+  apiUsages               ApiUsageRecord[]
+  auditLogs               AuditLog[]               @relation("ActorAuditLogs")
 
   @@index([clerkId])
   @@index([handle])
+  @@index([globalRating])
+  @@index([totalXp])
 }
 
-/// A scoreable challenge. outcomeWeightPct + processWeightPct must sum to 100.
+/// Top-level AI engineering specialization (20 domains managed in DB).
+model Domain {
+  id               String   @id @default(cuid())
+  slug             String   @unique
+  name             String
+  shortDescription String
+  description      String
+  icon             String   @default("terminal")
+  accentColor      String   @default("lime")
+  displayOrder     Int      @default(0)
+  isEnabled        Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  subdomains    Subdomain[]
+  problems      Problem[]
+  domainRatings DomainRating[]
+  ratingHistory RatingHistory[]
+
+  @@index([displayOrder])
+  @@index([isEnabled])
+}
+
+model Subdomain {
+  id           String   @id @default(cuid())
+  domainId     String
+  slug         String
+  name         String
+  description  String?
+  displayOrder Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  domain   Domain    @relation(fields: [domainId], references: [id], onDelete: Cascade)
+  topics   Topic[]
+  problems Problem[]
+
+  @@unique([domainId, slug])
+  @@index([domainId])
+}
+
+model Topic {
+  id          String   @id @default(cuid())
+  subdomainId String
+  slug        String
+  name        String
+  createdAt   DateTime @default(now())
+
+  subdomain Subdomain @relation(fields: [subdomainId], references: [id], onDelete: Cascade)
+
+  @@unique([subdomainId, slug])
+  @@index([subdomainId])
+}
+
+/// A scoreable challenge across any of the 20 AI engineering domains.
 model Problem {
-  id                String        @id @default(cuid())
-  slug              String        @unique          // URL-safe identifier, e.g. "prompt-sql-generator"
-  title             String
-  description       String        // Markdown-formatted problem statement
-  track             ProblemTrack
-  difficulty        Difficulty
-  tags              String[]                       // e.g. ["sql", "few-shot", "chain-of-thought"]
-  constraints       String?       // Markdown — token limits, model restrictions, etc.
-  scoringRubric     String?       // Markdown — shown to user before submission
-  evaluatorType     EvaluatorType @default(EXACT_MATCH)
-  evaluatorConfig   Json?         // Evaluator-specific config (e.g. similarity threshold)
+  id                   String              @id @default(cuid())
+  slug                 String              @unique
+  title                String
+  shortDescription     String?
+  description          String              // Markdown-formatted problem statement
+  background           String?
+  inputSpec            String?
+  outputSpec           String?
+  track                ProblemTrack        @default(PROMPT)
+  domainId             String?
+  subdomainId          String?
+  topicSlugs           String[]            @default([])
+  difficulty           Difficulty
+  tags                 String[]            @default([])
+  constraints          String?             // Markdown — limits, schema rules, etc.
+  scoringRubric        String?             // Markdown — shown to user before submission
+  submissionType       SubmissionType      @default(PROMPT)
+  evaluationStrategy   EvaluationStrategy  @default(DETERMINISTIC)
+  evaluatorEngine      EvaluatorEngineType @default(PROMPT_HYBRID)
+  evaluatorType        EvaluatorType       @default(EXACT_MATCH)
+  evaluatorConfig      Json?               // Engine-specific test harness / threshold / metrics config
+  evaluatorVersion     String              @default("1.0.0")
+  challengeVersion     Int                 @default(1)
+  starterTemplate      String?
+  requiredOutputFormat String?
+  datasetAssets        Json?               // Public downloadable/inspectable sample dataset references
+  hints                Json?               // Array of progressive hints
+  editorial            String?             // Solution approach & editorial explanation
+  expectedSkills       String[]            @default([])
+  points               Int                 @default(100)
+  maxSubmissionSizeKb  Int                 @default(256)
 
   // Model versions — pinned, never "latest"
-  modelVersion      String        @default("openai/gpt-oss-120b") // Target model being prompted
-  judgeModelVersion String?       // Analyzing model for grading; defaults to modelVersion if unset
+  modelVersion         String              @default("openai/gpt-oss-120b")
+  judgeModelVersion    String?
 
   // Score weighting — must sum to 100. Tunable per problem.
-  outcomeWeightPct  Int           @default(70)
-  processWeightPct  Int           @default(30)
+  outcomeWeightPct     Int                 @default(70)
+  processWeightPct     Int                 @default(30)
 
-  // Sandbox config overrides (worker falls back to env defaults)
-  sandboxImage      String?       // Docker image override; null = use SANDBOX_IMAGE env
-  sandboxTimeoutMs  Int?          // null = use SANDBOX_TIMEOUT_MS env
-  sandboxMemoryMb   Int?          // null = use SANDBOX_MEMORY_LIMIT_MB env
+  // Sandbox config overrides
+  sandboxImage         String?
+  sandboxTimeoutMs     Int?
+  sandboxMemoryMb      Int?
 
-  isPublished       Boolean       @default(false)
-  isArchived        Boolean       @default(false)
-  createdAt         DateTime      @default(now())
-  updatedAt         DateTime      @updatedAt
+  authorId             String?
+  isPublished          Boolean             @default(false)
+  isArchived           Boolean             @default(false)
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
 
-  goldenDatasets    GoldenDataset[]
-  submissions       Submission[]
-  leaderboardEntries LeaderboardEntry[]
+  domain               Domain?                @relation(fields: [domainId], references: [id], onDelete: SetNull)
+  subdomain            Subdomain?             @relation(fields: [subdomainId], references: [id], onDelete: SetNull)
+  author               User?                  @relation("AuthoredProblems", fields: [authorId], references: [id], onDelete: SetNull)
+  goldenDatasets       GoldenDataset[]
+  versions             ProblemVersion[]
+  submissions          Submission[]
+  drafts               SubmissionDraft[]
+  artifacts            SubmissionArtifact[]
+  leaderboardEntries   LeaderboardEntry[]
+  userProgress         UserChallengeProgress[]
+  bookmarks            Bookmark[]
+  competitionLinks     CompetitionChallenge[]
 
   @@index([slug])
   @@index([track, difficulty])
+  @@index([domainId, difficulty])
+  @@index([submissionType])
+  @@index([evaluationStrategy])
   @@index([isPublished, isArchived])
 }
 
-/// A single input/expected-output pair used for outcome scoring.
-/// A Problem can have multiple golden datasets (averaged or min/max scored).
-model GoldenDataset {
-  id             String   @id @default(cuid())
-  problemId      String
-  label          String?                          // Human-readable name, e.g. "edge-case-nulls"
-  inputPayload   Json                             // What is sent to the submission runtime
-  expectedOutput Json                             // Ground truth output for comparison
-  metadata       Json?                            // Extra context (weights, notes, etc.)
-  isActive       Boolean  @default(true)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+model ProblemVersion {
+  id        String   @id @default(cuid())
+  problemId String
+  version   Int
+  snapshot  Json
+  createdBy String?
+  createdAt DateTime @default(now())
 
-  problem        Problem  @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
 
+  @@unique([problemId, version])
   @@index([problemId])
 }
 
+/// Public or hidden test case / dataset row for a Problem.
+/// Hidden datasets (visibility = HIDDEN) MUST NEVER be returned to clients.
+model GoldenDataset {
+  id             String         @id @default(cuid())
+  problemId      String
+  label          String?
+  visibility     TestVisibility @default(PUBLIC)
+  inputPayload   Json
+  expectedOutput Json
+  explanation    String?
+  weight         Float          @default(1.0)
+  metadata       Json?
+  isActive       Boolean        @default(true)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@index([problemId])
+  @@index([problemId, visibility, isActive])
+}
+
 /// One attempt by a user against a Problem.
-/// interactionTrace is NEVER pruned — full trace always stored (design rule #2).
+/// interactionTrace is NEVER pruned — full trace always stored.
 model Submission {
   id               String           @id @default(cuid())
   userId           String
   problemId        String
-
+  competitionId    String?
+  isSampleRun      Boolean          @default(false)
+  submissionType   SubmissionType?
+  challengeVersion Int              @default(1)
+  evaluatorVersion String?
   status           SubmissionStatus @default(PENDING)
 
-  // The full interaction between the user's prompt/agent and the LLM/sandbox.
-  // For PROMPT track: [{role, content, model, latencyMs, tokenCount}]
-  // For AGENT track:  [{type, input, output, toolName?, latencyMs?}]
-  // This field is APPEND-ONLY — the worker may extend it but never overwrites.
+  // Structured payload matching submissionType (code, sql, systemPrompt/userPrompt, jsonConfig, etc.)
+  submittedPayload Json?
+
+  // Append-only full interaction trace
   interactionTrace Json             @default("[]")
 
-  // The raw final output produced by the submission (string or JSON)
+  // Final output produced by the submission
   rawOutput        Json?
 
   // Scores — written by worker after grading
   outcomeScore     Float?           // 0.0 – 1.0
   processScore     Float?           // 0.0 – 1.0
-  finalScore       Float?           // weighted combination per Problem weights
+  finalScore       Float?           // 0.0 – 1.0
 
   // Error info when status = FAILED
   errorMessage     String?
@@ -177,87 +366,379 @@ model Submission {
   scoredAt         DateTime?
   updatedAt        DateTime         @updatedAt
 
-  user             User             @relation(fields: [userId], references: [id])
-  problem          Problem          @relation(fields: [problemId], references: [id])
+  user             User                 @relation(fields: [userId], references: [id])
+  problem          Problem              @relation(fields: [problemId], references: [id])
+  competition      Competition?         @relation(fields: [competitionId], references: [id], onDelete: SetNull)
   score            Score?
   job              Job?
+  artifacts        SubmissionArtifact[]
 
   @@index([userId])
   @@index([problemId])
+  @@index([competitionId])
   @@index([status])
   @@index([userId, problemId])
   @@index([finalScore])
+  @@index([submittedAt])
+}
+
+model SubmissionDraft {
+  id        String   @id @default(cuid())
+  userId    String
+  problemId String
+  payload   Json
+  updatedAt DateTime @updatedAt
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, problemId])
+  @@index([userId])
+}
+
+model SubmissionArtifact {
+  id           String   @id @default(cuid())
+  submissionId String?
+  userId       String
+  problemId    String
+  filename     String
+  mimeType     String
+  sizeBytes    Int
+  sha256       String
+  storageKey   String
+  createdAt    DateTime @default(now())
+
+  submission Submission? @relation(fields: [submissionId], references: [id], onDelete: SetNull)
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problem    Problem     @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([problemId])
+  @@index([submissionId])
 }
 
 /// Detailed per-dimension score breakdown for a Submission.
-/// Stores the pinned LLM judge model version used — never "latest".
 model Score {
-  id                  String     @id @default(cuid())
-  submissionId        String     @unique
-  problemId           String
+  id                 String               @id @default(cuid())
+  submissionId       String               @unique
+  problemId          String
+  finalScore         Int                  // 0 – 100
+  breakdown          Json?
+  targetModel        String
+  judgeModel         String
+  judgePromptVersion String?
+  judgeLatencyMs     Int?
 
-  // Final score — 0 to 100 (integer scale for direct display)
-  finalScore          Int                           // 0 – 100
+  // Extended evaluation metadata
+  evaluatorEngine    EvaluatorEngineType?
+  evaluatorVersion   String?
+  evaluationStrategy EvaluationStrategy?
+  executionTimeMs    Int?
+  memoryUsedKb       Int?
+  inputTokens        Int                  @default(0)
+  outputTokens       Int                  @default(0)
+  estimatedCostUsd   Float                @default(0)
+  publicTestsPassed  Int                  @default(0)
+  publicTestsTotal   Int                  @default(0)
+  hiddenTestsPassed  Int                  @default(0)
+  hiddenTestsTotal   Int                  @default(0)
+  metrics            Json?
+  failureCategory    String?
+  idempotencyKey     String?              @unique
 
-  // Detailed breakdown from judge model
-  breakdown           Json?                         // { rationale, formatCheck, rawScore, dimensions, etc. }
+  createdAt          DateTime             @default(now())
 
-  // Pinned models used
-  targetModel         String                        // e.g. "openai/gpt-oss-120b" (the model being prompted)
-  judgeModel          String                        // e.g. "openai/gpt-oss-120b" (the analyzing model)
-  judgePromptVersion  String?                       // Semver of the judge prompt template used
-  judgeLatencyMs      Int?
-
-  createdAt           DateTime   @default(now())
-
-  submission          Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  submission Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
 
   @@index([problemId])
   @@index([finalScore])
 }
 
-/// Best score per user per problem — materialized and updated by the worker
-/// after each successful scoring. Used for fast leaderboard queries.
+/// Best score per user per problem — materialized by the worker.
 model LeaderboardEntry {
   id               String   @id @default(cuid())
   userId           String
   problemId        String
-  rank             Int?                              // Computed rank; null until ranked job runs
-  bestFinalScore   Float                             // Highest finalScore across all submissions
-  bestSubmissionId String?                           // FK to the winning Submission
+  rank             Int?
+  bestFinalScore   Float
+  bestSubmissionId String?
   submissionCount  Int      @default(1)
   lastSubmittedAt  DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
-  user             User     @relation(fields: [userId], references: [id])
-  problem          Problem  @relation(fields: [problemId], references: [id])
+  user    User    @relation(fields: [userId], references: [id])
+  problem Problem @relation(fields: [problemId], references: [id])
 
   @@unique([userId, problemId])
   @@index([problemId, bestFinalScore])
   @@index([userId])
 }
 
-/// Mirrors pg-boss job state for observability — written by the worker.
-/// One Job per Submission; retries tracked via attemptCount.
-model Job {
-  id             String    @id @default(cuid())
-  pgBossId       String?   @unique               // Optional legacy pg-boss job UUID
-  submissionId   String    @unique
-  queueName      String    @default("grade-submission")
-  status         JobStatus @default(CREATED)
-  payload        Json?                           // Job input payload snapshot
-  output         Json?                           // Job output / error snapshot
-  attemptCount   Int       @default(0)
-  maxAttempts    Int       @default(3)
-  createdAt      DateTime  @default(now())
-  startedAt      DateTime?
-  completedAt    DateTime?
-  failedAt       DateTime?
-  updatedAt      DateTime  @updatedAt
+/// Per-user per-challenge progress & anti-farming XP cap.
+model UserChallengeProgress {
+  id            String    @id @default(cuid())
+  userId        String
+  problemId     String
+  attempts      Int       @default(0)
+  bestScore     Int       @default(0) // 0 – 100
+  solved        Boolean   @default(false)
+  awardedXp     Int       @default(0)
+  firstSolvedAt DateTime?
+  lastAttemptAt DateTime  @default(now())
 
-  submission     Submission @relation(fields: [submissionId], references: [id])
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, problemId])
+  @@index([userId, solved])
+  @@index([problemId])
+}
+
+/// Separate skill rating per AI engineering domain.
+model DomainRating {
+  id             String      @id @default(cuid())
+  userId         String
+  domainId       String
+  rating         Int         @default(1200)
+  solvedCount    Int         @default(0)
+  attemptCount   Int         @default(0)
+  bestDifficulty Difficulty?
+  updatedAt      DateTime    @updatedAt
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  domain Domain @relation(fields: [domainId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, domainId])
+  @@index([domainId, rating])
+  @@index([userId])
+}
+
+model RatingHistory {
+  id           String   @id @default(cuid())
+  userId       String
+  domainId     String?
+  submissionId String?
+  oldRating    Int
+  newRating    Int
+  delta        Int
+  algoVersion  String   @default("1.0.0")
+  reason       String
+  createdAt    DateTime @default(now())
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  domain Domain? @relation(fields: [domainId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, domainId, submissionId])
+  @@index([userId, createdAt])
+  @@index([domainId])
+}
+
+model XpEvent {
+  id             String   @id @default(cuid())
+  userId         String
+  problemId      String?
+  submissionId   String?
+  competitionId  String?
+  points         Int
+  reason         String
+  idempotencyKey String   @unique
+  createdAt      DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model Achievement {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  title       String
+  description String
+  icon        String   @default("award")
+  xpReward    Int      @default(50)
+  criteria    Json?
+  createdAt   DateTime @default(now())
+
+  users UserAchievement[]
+}
+
+model UserAchievement {
+  id            String   @id @default(cuid())
+  userId        String
+  achievementId String
+  earnedAt      DateTime @default(now())
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievement Achievement @relation(fields: [achievementId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, achievementId])
+  @@index([userId])
+}
+
+model Bookmark {
+  id        String   @id @default(cuid())
+  userId    String
+  problemId String
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, problemId])
+  @@index([userId])
+}
+
+// ─── Competitions ────────────────────────────────────────────────────────────
+
+model Competition {
+  id                      String            @id @default(cuid())
+  slug                    String            @unique
+  title                   String
+  description             String
+  rules                   String?
+  status                  CompetitionStatus @default(UPCOMING)
+  startsAt                DateTime
+  endsAt                  DateTime
+  durationMinutes         Int?
+  maxSubmissionsPerProblem Int?
+  isPublic                Boolean           @default(true)
+  createdById             String?
+  createdAt               DateTime          @default(now())
+  updatedAt               DateTime          @updatedAt
+
+  createdBy    User?                    @relation("CreatedCompetitions", fields: [createdById], references: [id], onDelete: SetNull)
+  challenges   CompetitionChallenge[]
+  participants CompetitionParticipant[]
+  submissions  Submission[]
+
+  @@index([status, startsAt, endsAt])
+}
+
+model CompetitionChallenge {
+  id            String @id @default(cuid())
+  competitionId String
+  problemId     String
+  orderIndex    Int    @default(0)
+  maxPoints     Int    @default(100)
+
+  competition Competition @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  problem     Problem     @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([competitionId, problemId])
+  @@index([competitionId])
+}
+
+model CompetitionParticipant {
+  id             String    @id @default(cuid())
+  competitionId  String
+  userId         String
+  registeredAt   DateTime  @default(now())
+  totalScore     Int       @default(0)
+  solvedCount    Int       @default(0)
+  penaltySeconds Int       @default(0)
+  finalRank      Int?
+  lastScoredAt   DateTime?
+
+  competition Competition @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([competitionId, userId])
+  @@index([competitionId, totalScore, penaltySeconds])
+}
+
+// ─── Queue, Providers, Cost & Audit ──────────────────────────────────────────
+
+model Job {
+  id           String    @id @default(cuid())
+  pgBossId     String?   @unique
+  submissionId String    @unique
+  queueName    String    @default("grade-submission")
+  status       JobStatus @default(CREATED)
+  payload      Json?
+  output       Json?
+  attemptCount Int       @default(0)
+  maxAttempts  Int       @default(3)
+  createdAt    DateTime  @default(now())
+  startedAt    DateTime?
+  completedAt  DateTime?
+  failedAt     DateTime?
+  updatedAt    DateTime  @updatedAt
+
+  submission Submission @relation(fields: [submissionId], references: [id])
 
   @@index([submissionId])
   @@index([status])
   @@index([pgBossId])
+}
+
+/// Provider configuration (never stores raw API secrets — references env var name).
+model EvaluatorProviderConfig {
+  id                   String   @id @default(cuid())
+  providerName         String   @unique // e.g. "groq", "openai", "anthropic", "local-deterministic"
+  displayName          String
+  baseUrl              String?
+  modelId              String
+  envKeyName           String?  // Name of env var holding secret key (never raw value!)
+  isEnabled            Boolean  @default(true)
+  allowUserApiKey      Boolean  @default(false)
+  dailyBudgetUsd       Float    @default(10.0)
+  dailyTokenLimit      Int      @default(500000)
+  maxRequestsPerMinute Int      @default(30)
+  timeoutMs            Int      @default(30000)
+  maxRetries           Int      @default(2)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+}
+
+model ApiUsageRecord {
+  id               String   @id @default(cuid())
+  userId           String?
+  submissionId     String?
+  problemId        String?
+  providerName     String
+  modelId          String
+  inputTokens      Int      @default(0)
+  outputTokens     Int      @default(0)
+  estimatedCostUsd Float    @default(0)
+  latencyMs        Int      @default(0)
+  status           String   @default("SUCCESS")
+  usedUserKey      Boolean  @default(false)
+  createdAt        DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([providerName, createdAt])
+  @@index([userId, createdAt])
+}
+
+model EvaluationCache {
+  id               String    @id @default(cuid())
+  cacheKey         String    @unique
+  problemId        String
+  challengeVersion Int
+  evaluatorVersion String
+  modelVersion     String
+  resultSnapshot   Json
+  hitCount         Int       @default(0)
+  expiresAt        DateTime?
+  createdAt        DateTime  @default(now())
+
+  @@index([problemId, challengeVersion])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  actorUserId String?
+  action      String
+  targetType  String
+  targetId    String
+  metadata    Json?
+  createdAt   DateTime @default(now())
+
+  actor User? @relation("ActorAuditLogs", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([targetType, targetId])
+  @@index([actorUserId])
+  @@index([createdAt])
 }

@@ -9,6 +9,11 @@
       "import": "./dist/index.js",
       "require": "./dist/index.js",
       "types": "./dist/index.d.ts"
+    },
+    "./submission-types": {
+      "import": "./dist/submission-types.js",
+      "require": "./dist/submission-types.js",
+      "types": "./dist/submission-types.d.ts"
     }
   },
   "scripts": {
@@ -20,7 +25,9 @@
     "db:studio": "node --env-file=../../.env node_modules/prisma/build/index.js studio",
     "db:seed": "tsx --env-file=../../.env prisma/seed.ts",
     "db:seed-problems": "tsx --env-file=../../.env scripts/seed-problems.ts",
-    "typecheck": "tsc --noEmit"
+    "db:seed-platform": "tsx --env-file=../../.env scripts/seed-platform.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx tests/platform-logic.test.ts"
   },
   "dependencies": {
     "@prisma/client": "^5.19.1"
