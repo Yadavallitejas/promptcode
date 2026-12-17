@@ -23,7 +23,10 @@ if (!process.env.DATABASE_URL) {
           if (idx > 0) {
             const key = trimmed.slice(0, idx).trim();
             let val = trimmed.slice(idx + 1).trim();
-            if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+            if (
+              (val.startsWith('"') && val.endsWith('"')) ||
+              (val.startsWith("'") && val.endsWith("'"))
+            ) {
               val = val.slice(1, -1);
             }
             if (!process.env[key]) {
@@ -37,12 +40,6 @@ if (!process.env.DATABASE_URL) {
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Prisma client singleton — safe for Next.js hot-reload and worker long-running
-// processes. In production a single instance is created; in development the
-// global object prevents new instances on every hot-reload cycle.
-// ─────────────────────────────────────────────────────────────────────────────
-
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
 };
@@ -50,32 +47,58 @@ const globalForPrisma = globalThis as unknown as {
 export const prisma =
   globalForPrisma.prisma ??
   new PrismaClient({
-    log:
-      process.env.NODE_ENV === "development"
-        ? ["query", "error", "warn"]
-        : ["error"],
+    log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
   });
 
 if (process.env.NODE_ENV !== "production") {
   globalForPrisma.prisma = prisma;
 }
 
-// Re-export Prisma types and enums for convenience
 export {
   ProblemTrack,
   Difficulty,
   SubmissionStatus,
   EvaluatorType,
+  EvaluationStrategy,
+  SubmissionType,
+  EvaluatorEngineType,
+  TestVisibility,
+  CompetitionStatus,
   JobStatus,
   UserTier,
+  Prisma,
 } from "@prisma/client";
 
 export type {
   User,
+  Domain,
+  Subdomain,
+  Topic,
   Problem,
+  ProblemVersion,
   GoldenDataset,
   Submission,
+  SubmissionDraft,
+  SubmissionArtifact,
   Score,
   LeaderboardEntry,
+  UserChallengeProgress,
+  DomainRating,
+  RatingHistory,
+  XpEvent,
+  Achievement,
+  UserAchievement,
+  Bookmark,
+  Competition,
+  CompetitionChallenge,
+  CompetitionParticipant,
   Job,
+  EvaluatorProviderConfig,
+  ApiUsageRecord,
+  EvaluationCache,
+  AuditLog,
 } from "@prisma/client";
+
+export * from "./scoring";
+export * from "./submission-types";
+export * from "./progression";
